@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -10,10 +11,23 @@ type Orders struct {
 	pool *Pool
 	wait time.Duration // how long an order waits for a connection
 	work time.Duration // how long it holds the connection
+
+	mu     sync.Mutex // protects counts
+	counts orderCounts
 }
 
-// Process runs one order. It returns ErrExhausted if no connection came free in time.
+// Process runs one order and counts the result.
+// It returns ErrExhausted if no connection came free in time.
 func (o *Orders) Process(ctx context.Context) error {
+	err := o.process(ctx)
+	if ctx.Err() != nil {
+		return err // the shopper left, so this says nothing about the pool
+	}
+	o.count(err)
+	return err
+}
+
+func (o *Orders) process(ctx context.Context) error {
 	// this timeout is only for the wait, not for the work
 	waitCtx, cancel := context.WithTimeout(ctx, o.wait)
 	defer cancel()

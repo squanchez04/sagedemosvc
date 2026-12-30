@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -38,7 +39,8 @@ func (p *Pool) Acquire(ctx context.Context) (release func(), err error) {
 
 	select {
 	case <-ctx.Done():
-		return nil, ErrExhausted
+		// say how full it was, such as "connection pool exhausted (5/5 in use)"
+		return nil, fmt.Errorf("%w (%d/%d in use)", ErrExhausted, len(slots), cap(slots))
 	// trying to acquire a slot
 	case slots <- struct{}{}:
 		var once sync.Once
