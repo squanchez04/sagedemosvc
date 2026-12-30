@@ -36,7 +36,7 @@ func run(ctx context.Context, config Config) error {
 		repairAfter: 15 * time.Minute,
 		onChange:    sender.Deploy,
 	}
-	traffic := &Traffic{order: orders.Process, every: 50 * time.Millisecond, runFor: 2 * time.Minute}
+	traffic := &Traffic{order: orders.Process, every: 20 * time.Millisecond, runFor: 2 * time.Minute}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /orders", orders.Create)
