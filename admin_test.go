@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -74,4 +76,23 @@ func TestBreakTwiceKeepsSlots(t *testing.T) {
 	if got := call(t, a.Status); got.InUse != 1 {
 		t.Fatalf("got InUse = %v, want 1", got.InUse)
 	}
+}
+
+// A break and its repair are both recorded, and a second click isn't.
+func TestChangesAreRecorded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var changes []string
+		a := newAdmin(15 * time.Minute)
+		a.onChange = func(change string) { changes = append(changes, change) }
+
+		call(t, a.Break)
+		call(t, a.Break)
+		time.Sleep(16 * time.Minute)
+		synctest.Wait()
+
+		want := []string{"DB_POOL_SIZE changed from 50 to 5", "DB_POOL_SIZE changed from 5 to 50"}
+		if !slices.Equal(changes, want) {
+			t.Fatalf("changes = %q, want %q", changes, want)
+		}
+	})
 }

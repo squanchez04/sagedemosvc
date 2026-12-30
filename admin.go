@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -12,7 +13,8 @@ type Admin struct {
 	normalSize  int
 	brokenSize  int
 	repairAfter time.Duration
-	mu          sync.Mutex // protects broken
+	onChange    func(change string) // told about every new pool size, can be nil
+	mu          sync.Mutex          // protects broken
 	broken      bool
 }
 
@@ -27,7 +29,7 @@ type Status struct {
 func (a *Admin) Break(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if !a.broken {
-		a.pool.Resize(a.brokenSize)
+		a.resize(a.brokenSize)
 		a.broken = true
 		time.AfterFunc(a.repairAfter, a.repair)
 	}
@@ -41,8 +43,20 @@ func (a *Admin) repair() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	a.pool.Resize(a.normalSize)
+	a.resize(a.normalSize)
 	a.broken = false
+}
+
+// resize changes the pool size and reports it. The caller must hold the lock.
+func (a *Admin) resize(size int) {
+	old := a.pool.Size()
+	if size == old {
+		return // a new channel would lose track of the connections in use
+	}
+	a.pool.Resize(size)
+	if a.onChange != nil {
+		a.onChange(fmt.Sprintf("DB_POOL_SIZE changed from %d to %d", old, size))
+	}
 }
 
 // Status replies with the pool's state as JSON.
