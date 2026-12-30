@@ -11,14 +11,15 @@ import (
 
 type Admin struct {
 	pool        *Pool
+	traffic     *Traffic
+	orderTime   time.Duration // how long one order holds a connection
 	normalSize  int
 	brokenSize  int
 	repairAfter time.Duration
 	onChange    func(change string) // told about every new pool size, can be nil
 
-	mu      sync.Mutex // protects broken and changes
-	broken  bool
-	changes int // goes up with every new size, so an old repair can tell it's too late
+	mu      sync.Mutex // held while changing the pool or the traffic, protects changes
+	changes int        // goes up with every change, so an old repair can tell it's too late
 }
 
 type Status struct {
@@ -27,17 +28,38 @@ type Status struct {
 	Broken bool `json:"broken"`
 }
 
-// Break shrinks the pool, plans the repair, and replies with the status.
-// If the pool is already broken, it changes nothing.
+// Break is a bad deploy: it shrinks the pool, plans the repair, and replies with
+// the status. If checkout is already broken, it changes nothing.
 func (a *Admin) Break(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
-	if !a.broken {
-		a.resize(a.brokenSize)
-		a.broken = true
+	if !a.broken() {
+		a.traffic.Spike(false)
+		a.resize(a.brokenSize, "Copy staging config to production")
+		a.planRepair()
 	}
 	a.mu.Unlock()
 
 	a.Status(w, r)
+}
+
+// Spike sends more orders than the normal pool can take. Nothing is deployed.
+// If checkout is already broken, it changes nothing. After an earlier fix the pool can
+// be big enough, and then no orders fail.
+func (a *Admin) Spike(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if !a.broken() {
+		a.traffic.Spike(true)
+		a.planRepair()
+	}
+	a.mu.Unlock()
+
+	a.Status(w, r)
+}
+
+// broken reports whether the pool is too small for the orders coming in. For
+// example, 100 orders a second that take 0.4 seconds each need 40 connections.
+func (a *Admin) broken() bool {
+	return a.pool.Size() < int(a.orderTime/a.traffic.Every())
 }
 
 // SetConfig applies a fix that a person approved: PUT /config {"DB_POOL_SIZE": 50}
@@ -55,49 +77,62 @@ func (a *Admin) SetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.mu.Lock()
-	a.resize(body.PoolSize)
-	a.broken = false
+	a.resize(body.PoolSize, "Approved fix")
+	a.planRepair()
 	a.mu.Unlock()
 
 	a.Status(w, r)
 }
 
-// repair puts the pool back to its normal size.
+// CalmDown ends a problem that was fixed, once the shoppers have left. Doing it later,
+// right before the next spike, would look like the cause of that spike's errors.
+func (a *Admin) CalmDown() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.broken() {
+		a.reset("Traffic is back to normal")
+	}
+}
+
+// repair goes back to the normal pool and traffic, broken or not.
 func (a *Admin) repair() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.resize(a.normalSize)
-	a.broken = false
+	a.reset("Demo reset")
 }
 
-// resize changes the pool size, reports it, and plans the way back to normal.
-// The caller must hold the lock.
-func (a *Admin) resize(size int) {
+// reset does the work of both. The caller must hold the lock.
+func (a *Admin) reset(reason string) {
+	a.changes++ // planned repairs have nothing left to do
+	a.traffic.Spike(false)
+	a.resize(a.normalSize, reason)
+}
+
+// resize changes the pool size and reports it. The caller must hold the lock.
+func (a *Admin) resize(size int, reason string) {
 	old := a.pool.Size()
 	if size == old {
 		return // a new channel would lose track of the connections in use
 	}
 	a.pool.Resize(size)
-	a.changes++
 	if a.onChange != nil {
-		a.onChange(fmt.Sprintf("DB_POOL_SIZE changed from %d to %d", old, size))
-	}
-
-	if size != a.normalSize {
-		change := a.changes
-		time.AfterFunc(a.repairAfter, func() { a.repairIfCurrent(change) })
+		a.onChange(fmt.Sprintf("%s: DB_POOL_SIZE changed from %d to %d", reason, old, size))
 	}
 }
 
-// repairIfCurrent repairs only if the size hasn't changed since the repair was
-// planned. Otherwise the timer of an old break would undo a newer one too early.
-func (a *Admin) repairIfCurrent(change int) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if change == a.changes {
-		a.resize(a.normalSize)
-		a.broken = false
-	}
+// planRepair brings back the normal pool and traffic later, unless something
+// changes before then. Otherwise the timer of an old break would undo a newer
+// one too early. The caller must hold the lock.
+func (a *Admin) planRepair() {
+	a.changes++
+	change := a.changes
+	time.AfterFunc(a.repairAfter, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if change == a.changes {
+			a.reset("Demo reset")
+		}
+	})
 }
 
 // Status replies with the pool's state as JSON.
@@ -109,7 +144,7 @@ func (a *Admin) Status(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(Status{
 		InUse:  a.pool.InUse(),
 		Size:   a.pool.Size(),
-		Broken: a.broken,
+		Broken: a.broken(),
 	})
 }
 

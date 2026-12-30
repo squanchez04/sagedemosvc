@@ -29,14 +29,22 @@ func run(ctx context.Context, config Config) error {
 	sender := NewSender(config.SageURL, config.SageKey)
 	pool := NewPool(config.PoolSize)
 	orders := &Orders{pool: pool, wait: time.Second, work: 400 * time.Millisecond}
+	traffic := &Traffic{
+		order:      orders.Process,
+		every:      40 * time.Millisecond, // 25 orders a second need 10 connections
+		spikeEvery: 10 * time.Millisecond, // 100 a second need 40
+		runFor:     2 * time.Minute,
+	}
 	admin := &Admin{
 		pool:        pool,
+		traffic:     traffic,
+		orderTime:   orders.work,
 		normalSize:  config.PoolSize,
 		brokenSize:  5,
 		repairAfter: 15 * time.Minute,
 		onChange:    sender.Deploy,
 	}
-	traffic := &Traffic{order: orders.Process, every: 20 * time.Millisecond, runFor: 2 * time.Minute}
+	traffic.onStop = admin.CalmDown
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /orders", orders.Create)
@@ -47,6 +55,10 @@ func run(ctx context.Context, config Config) error {
 	mux.HandleFunc("POST /break", func(w http.ResponseWriter, r *http.Request) {
 		traffic.Touch()
 		admin.Break(w, r)
+	})
+	mux.HandleFunc("POST /spike", func(w http.ResponseWriter, r *http.Request) {
+		traffic.Touch()
+		admin.Spike(w, r)
 	})
 	mux.HandleFunc("GET /status", admin.Status)
 	if config.AdminKey != "" { // without a key, nobody can change the config

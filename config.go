@@ -23,7 +23,7 @@ func LoadConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	poolSize, err := intEnv("DB_POOL_SIZE", 50, maxPoolSize)
+	poolSize, err := intEnv("DB_POOL_SIZE", 20, maxPoolSize)
 	if err != nil {
 		return Config{}, err
 	}

@@ -19,8 +19,9 @@ func newTraffic(sent *atomic.Int64, orderTime time.Duration) *Traffic {
 			time.Sleep(orderTime)
 			return nil
 		},
-		every:  50 * time.Millisecond,
-		runFor: 2 * time.Minute,
+		every:      50 * time.Millisecond,
+		spikeEvery: 10 * time.Millisecond,
+		runFor:     2 * time.Minute,
 	}
 }
 
@@ -65,6 +66,20 @@ func TestTouchTwiceKeepsOneRate(t *testing.T) {
 		tr.Touch()
 		time.Sleep(3 * time.Minute)
 		checkSent(t, &sent, 2400)
+	})
+}
+
+// One minute at 20 a second, then a spike of 100 a second for the other minute.
+func TestSpikeWhileRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent atomic.Int64
+		tr := newTraffic(&sent, 0)
+
+		tr.Touch()
+		time.Sleep(time.Minute)
+		tr.Spike(true)
+		time.Sleep(2 * time.Minute)
+		checkSent(t, &sent, 7200)
 	})
 }
 

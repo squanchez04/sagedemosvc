@@ -14,7 +14,14 @@ import (
 
 // newAdmin starts healthy with 50 connections, and breaks to 5.
 func newAdmin(repairAfter time.Duration) *Admin {
-	return &Admin{pool: NewPool(50), normalSize: 50, brokenSize: 5, repairAfter: repairAfter}
+	return &Admin{
+		pool:        NewPool(50),
+		traffic:     &Traffic{every: 40 * time.Millisecond, spikeEvery: 10 * time.Millisecond},
+		orderTime:   400 * time.Millisecond,
+		normalSize:  50,
+		brokenSize:  5,
+		repairAfter: repairAfter,
+	}
 }
 
 // call runs one handler and returns the status it sent back.
@@ -91,7 +98,10 @@ func TestChangesAreRecorded(t *testing.T) {
 		time.Sleep(16 * time.Minute)
 		synctest.Wait()
 
-		want := []string{"DB_POOL_SIZE changed from 50 to 5", "DB_POOL_SIZE changed from 5 to 50"}
+		want := []string{
+			"Copy staging config to production: DB_POOL_SIZE changed from 50 to 5",
+			"Demo reset: DB_POOL_SIZE changed from 5 to 50",
+		}
 		if !slices.Equal(changes, want) {
 			t.Fatalf("changes = %q, want %q", changes, want)
 		}
@@ -129,6 +139,49 @@ func TestSetConfigRefusesBadRequests(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A spike breaks a pool of 20 without a deploy. 30 connections are still too few, 50 are enough.
+// When the shoppers leave, the pool is 20 again, but only if the problem was fixed.
+func TestSpikeNeedsBiggerPool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var changes []string
+		a := newAdmin(15 * time.Minute)
+		a.pool, a.normalSize = NewPool(20), 20
+		a.onChange = func(change string) { changes = append(changes, change) }
+
+		check := func(step string, want Status) {
+			t.Helper()
+			if got := call(t, a.Status); got != want {
+				t.Fatalf("%s: got %+v, want %+v", step, got, want)
+			}
+		}
+
+		check("before", Status{Size: 20})
+		call(t, a.Spike)
+		check("spike", Status{Size: 20, Broken: true})
+		if len(changes) != 0 {
+			t.Fatalf("changes = %q, want none", changes)
+		}
+		call(t, a.Break)
+		check("a break during a spike changes nothing", Status{Size: 20, Broken: true})
+
+		putConfig(a, "secret", `{"DB_POOL_SIZE": 30}`)
+		check("fix that is too small", Status{Size: 30, Broken: true})
+		putConfig(a, "secret", `{"DB_POOL_SIZE": 50}`)
+		check("fix", Status{Size: 50})
+
+		call(t, a.Spike)
+		check("second spike", Status{Size: 50})
+		a.CalmDown()
+		check("shoppers left", Status{Size: 20})
+
+		call(t, a.Spike)
+		a.CalmDown()
+		check("shoppers left before a fix", Status{Size: 20, Broken: true})
+		time.Sleep(16 * time.Minute)
+		check("after the spike", Status{Size: 20})
+	})
 }
 
 // Break, fix after 2 minutes, break again after 10. The first break's timer

@@ -9,11 +9,11 @@ func TestLoadConfig(t *testing.T) {
 		want   Config
 		wantOK bool
 	}{
-		{"defaults", nil, Config{Port: 8081, PoolSize: 50}, true},
+		{"defaults", nil, Config{Port: 8081, PoolSize: 20}, true},
 		{
 			"all set",
-			map[string]string{"PORT": "10000", "DB_POOL_SIZE": "20", "SAGE_URL": "http://sage.test", "SAGE_LOGS_KEY": "k", "CONFIG_API_KEY": "c"},
-			Config{Port: 10000, PoolSize: 20, SageURL: "http://sage.test", SageKey: "k", AdminKey: "c"},
+			map[string]string{"PORT": "10000", "DB_POOL_SIZE": "30", "SAGE_URL": "http://sage.test", "SAGE_LOGS_KEY": "k", "CONFIG_API_KEY": "c"},
+			Config{Port: 10000, PoolSize: 30, SageURL: "http://sage.test", SageKey: "k", AdminKey: "c"},
 			true,
 		},
 		{"pool too big", map[string]string{"DB_POOL_SIZE": "81"}, Config{}, false},
