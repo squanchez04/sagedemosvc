@@ -40,6 +40,10 @@ func run(ctx context.Context, config Config) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /orders", orders.Create)
+	mux.HandleFunc("POST /traffic", func(w http.ResponseWriter, r *http.Request) {
+		traffic.Touch()
+		admin.Status(w, r)
+	})
 	mux.HandleFunc("POST /break", func(w http.ResponseWriter, r *http.Request) {
 		traffic.Touch()
 		admin.Break(w, r)
