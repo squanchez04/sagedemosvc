@@ -15,6 +15,7 @@ type Config struct {
 	PoolSize int    // DB_POOL_SIZE
 	SageURL  string // SAGE_URL, empty means "only print the logs"
 	SageKey  string // SAGE_LOGS_KEY, the same value as LOGS_API_KEY in Sage
+	AdminKey string // CONFIG_API_KEY, needed to call PUT /config; empty turns it off
 }
 
 func LoadConfig() (Config, error) {
@@ -31,6 +32,7 @@ func LoadConfig() (Config, error) {
 		PoolSize: poolSize,
 		SageURL:  os.Getenv("SAGE_URL"),
 		SageKey:  os.Getenv("SAGE_LOGS_KEY"),
+		AdminKey: os.Getenv("CONFIG_API_KEY"),
 	}
 	if c.SageURL != "" && c.SageKey == "" {
 		return Config{}, errors.New("SAGE_URL is set, so SAGE_LOGS_KEY is needed too")

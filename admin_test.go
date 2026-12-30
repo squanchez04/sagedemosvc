@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -93,6 +94,68 @@ func TestChangesAreRecorded(t *testing.T) {
 		want := []string{"DB_POOL_SIZE changed from 50 to 5", "DB_POOL_SIZE changed from 5 to 50"}
 		if !slices.Equal(changes, want) {
 			t.Fatalf("changes = %q, want %q", changes, want)
+		}
+	})
+}
+
+// putConfig sends one PUT /config with the given key and returns the status code.
+func putConfig(a *Admin, key, body string) int {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/config", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+key)
+	requireKey("secret", a.SetConfig)(rec, req)
+	return rec.Code
+}
+
+func TestSetConfigRefusesBadRequests(t *testing.T) {
+	tests := []struct {
+		name, key, body string
+		want            int
+	}{
+		{"wrong key", "wrong", `{"DB_POOL_SIZE": 30}`, http.StatusUnauthorized},
+		{"no key", "", `{"DB_POOL_SIZE": 30}`, http.StatusUnauthorized},
+		{"not JSON", "secret", `hello`, http.StatusBadRequest},
+		{"no size", "secret", `{}`, http.StatusUnprocessableEntity},
+		{"too big", "secret", `{"DB_POOL_SIZE": 81}`, http.StatusUnprocessableEntity},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := newAdmin(time.Minute)
+			if got := putConfig(a, tt.key, tt.body); got != tt.want {
+				t.Fatalf("status code = %d, want %d", got, tt.want)
+			}
+			if got := a.pool.Size(); got != 50 {
+				t.Fatalf("Size = %d, want it unchanged at 50", got)
+			}
+		})
+	}
+}
+
+// Break, fix after 2 minutes, break again after 10. The first break's timer
+// ends at 15 minutes, and must not repair the second break.
+func TestOldTimerDoesntUndoNewBreak(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newAdmin(15 * time.Minute)
+
+		call(t, a.Break)
+		time.Sleep(2 * time.Minute)
+		if got := putConfig(a, "secret", `{"DB_POOL_SIZE": 50}`); got != http.StatusOK {
+			t.Fatalf("status code = %d, want 200", got)
+		}
+		if got, want := call(t, a.Status), (Status{Size: 50}); got != want {
+			t.Fatalf("after fix: got %+v, want %+v", got, want)
+		}
+
+		time.Sleep(8 * time.Minute)
+		call(t, a.Break)
+		time.Sleep(6 * time.Minute) // 16 minutes after the first break
+		if got, want := call(t, a.Status), (Status{Size: 5, Broken: true}); got != want {
+			t.Fatalf("after second break: got %+v, want %+v", got, want)
+		}
+
+		time.Sleep(10 * time.Minute) // 16 minutes after the second break
+		if got, want := call(t, a.Status), (Status{Size: 50}); got != want {
+			t.Fatalf("after repair: got %+v, want %+v", got, want)
 		}
 	})
 }

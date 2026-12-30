@@ -45,6 +45,12 @@ func run(ctx context.Context, config Config) error {
 		admin.Break(w, r)
 	})
 	mux.HandleFunc("GET /status", admin.Status)
+	if config.AdminKey != "" { // without a key, nobody can change the config
+		mux.HandleFunc("PUT /config", requireKey(config.AdminKey, func(w http.ResponseWriter, r *http.Request) {
+			traffic.Touch() // orders have to flow to show whether the fix worked
+			admin.SetConfig(w, r)
+		}))
+	}
 
 	stopSender := start(sender.Run)
 	stopSummary := start(func(ctx context.Context) {
