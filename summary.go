@@ -49,7 +49,7 @@ func (o *Orders) Summarize(ctx context.Context, every time.Duration, logLine fun
 			stopping = true
 		}
 
-		counts, period := o.takeCounts(), time.Since(start).Round(time.Second)
+		counts, period := o.takeCounts(), time.Since(start).Round(100*time.Millisecond)
 		start = time.Now()
 		switch {
 		case counts.failed > 0:
