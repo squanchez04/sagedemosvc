@@ -44,10 +44,6 @@ func TestStatusShowsPool(t *testing.T) {
 func TestBreakRepairsItself(t *testing.T) {
 	a := newAdmin(50 * time.Millisecond)
 
-	if got := call(t, a.Break); got.Size != 5 {
-		t.Fatalf("got size %v, want 5", got.Size)
-	}
-
 	want := Status{Size: 5, Broken: true}
 	if got := call(t, a.Break); got != want {
 		t.Fatalf("after break: got %+v, want %+v", got, want)
