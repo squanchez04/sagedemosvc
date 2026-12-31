@@ -14,8 +14,6 @@ type Traffic struct {
 	spikeEvery time.Duration                   // the same during a spike
 	runFor     time.Duration                   // how long to run after the last Touch
 
-	onStop func() // called when the shoppers have left, can be nil
-
 	mu     sync.Mutex // protects the fields below
 	until  time.Time
 	spike  bool
@@ -63,9 +61,6 @@ func (t *Traffic) Touch() {
 func (t *Traffic) run(ticker *time.Ticker) {
 	for range ticker.C {
 		if t.stopIfDone() {
-			if t.onStop != nil {
-				t.onStop()
-			}
 			return
 		}
 		// each order gets its own goroutine, so a slow order doesn't delay the next

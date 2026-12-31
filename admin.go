@@ -16,10 +16,11 @@ type Admin struct {
 	normalSize  int
 	brokenSize  int
 	repairAfter time.Duration
+	settleAfter time.Duration       // how long a fix that works stays, before everything is back to normal
 	onChange    func(change string) // told about every new pool size, can be nil
 
 	mu      sync.Mutex // held while changing the pool or the traffic, protects changes
-	changes int        // goes up with every change, so an old repair can tell it's too late
+	changes int        // goes up with every change, so an old reset can tell it's too late
 }
 
 type Status struct {
@@ -35,7 +36,7 @@ func (a *Admin) Break(w http.ResponseWriter, r *http.Request) {
 	if !a.broken() {
 		a.traffic.Spike(false)
 		a.resize(a.brokenSize, "Copy staging config to production")
-		a.planRepair()
+		a.planReset(a.repairAfter, "Demo reset")
 	}
 	a.mu.Unlock()
 
@@ -43,13 +44,15 @@ func (a *Admin) Break(w http.ResponseWriter, r *http.Request) {
 }
 
 // Spike sends more orders than the normal pool can take. Nothing is deployed.
-// If checkout is already broken, it changes nothing. After an earlier fix the pool can
-// be big enough, and then no orders fail.
+// If checkout is already broken, it changes nothing. Right after a fix the pool can
+// still be big enough, and then no orders fail.
 func (a *Admin) Spike(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if !a.broken() {
 		a.traffic.Spike(true)
-		a.planRepair()
+		if a.broken() {
+			a.planReset(a.repairAfter, "Demo reset")
+		}
 	}
 	a.mu.Unlock()
 
@@ -63,6 +66,7 @@ func (a *Admin) broken() bool {
 }
 
 // SetConfig applies a fix that a person approved: PUT /config {"DB_POOL_SIZE": 50}
+// If it works, everything is soon back to normal, so a visitor can cause the next problem.
 func (a *Admin) SetConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		PoolSize int `json:"DB_POOL_SIZE"`
@@ -78,20 +82,14 @@ func (a *Admin) SetConfig(w http.ResponseWriter, r *http.Request) {
 
 	a.mu.Lock()
 	a.resize(body.PoolSize, "Approved fix")
-	a.planRepair()
+	if a.broken() {
+		a.planReset(a.repairAfter, "Demo reset")
+	} else {
+		a.planReset(a.settleAfter, "Traffic is back to normal")
+	}
 	a.mu.Unlock()
 
 	a.Status(w, r)
-}
-
-// CalmDown ends a problem that was fixed, once the shoppers have left. Doing it later,
-// right before the next spike, would look like the cause of that spike's errors.
-func (a *Admin) CalmDown() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.broken() {
-		a.reset("Traffic is back to normal")
-	}
 }
 
 // repair goes back to the normal pool and traffic, broken or not.
@@ -101,9 +99,9 @@ func (a *Admin) repair() {
 	a.reset("Demo reset")
 }
 
-// reset does the work of both. The caller must hold the lock.
+// reset does the work of repair. The caller must hold the lock.
 func (a *Admin) reset(reason string) {
-	a.changes++ // planned repairs have nothing left to do
+	a.changes++ // planned resets have nothing left to do
 	a.traffic.Spike(false)
 	a.resize(a.normalSize, reason)
 }
@@ -120,17 +118,17 @@ func (a *Admin) resize(size int, reason string) {
 	}
 }
 
-// planRepair brings back the normal pool and traffic later, unless something
+// planReset brings back the normal pool and traffic later, unless something
 // changes before then. Otherwise the timer of an old break would undo a newer
 // one too early. The caller must hold the lock.
-func (a *Admin) planRepair() {
+func (a *Admin) planReset(after time.Duration, reason string) {
 	a.changes++
 	change := a.changes
-	time.AfterFunc(a.repairAfter, func() {
+	time.AfterFunc(after, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if change == a.changes {
-			a.reset("Demo reset")
+			a.reset(reason)
 		}
 	})
 }

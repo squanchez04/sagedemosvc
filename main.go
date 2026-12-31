@@ -42,9 +42,9 @@ func run(ctx context.Context, config Config) error {
 		normalSize:  config.PoolSize,
 		brokenSize:  5,
 		repairAfter: 15 * time.Minute,
+		settleAfter: 40 * time.Second, // Sage reads the logs of the first 35 seconds to check a fix
 		onChange:    sender.Deploy,
 	}
-	traffic.onStop = admin.CalmDown
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /orders", orders.Create)

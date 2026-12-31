@@ -21,6 +21,7 @@ func newAdmin(repairAfter time.Duration) *Admin {
 		normalSize:  50,
 		brokenSize:  5,
 		repairAfter: repairAfter,
+		settleAfter: 40 * time.Second,
 	}
 }
 
@@ -142,7 +143,7 @@ func TestSetConfigRefusesBadRequests(t *testing.T) {
 }
 
 // A spike breaks a pool of 20 without a deploy. 30 connections are still too few, 50 are enough.
-// When the shoppers leave, the pool is 20 again, but only if the problem was fixed.
+// Soon after a fix that works, the pool is 20 again, so the next spike breaks it too.
 func TestSpikeNeedsBiggerPool(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var changes []string
@@ -172,14 +173,14 @@ func TestSpikeNeedsBiggerPool(t *testing.T) {
 		check("fix", Status{Size: 50})
 
 		call(t, a.Spike)
-		check("second spike", Status{Size: 50})
-		a.CalmDown()
-		check("shoppers left", Status{Size: 20})
+		check("another spike right after the fix", Status{Size: 50})
+		time.Sleep(41 * time.Second)
+		check("back to normal", Status{Size: 20})
 
 		call(t, a.Spike)
-		a.CalmDown()
-		check("shoppers left before a fix", Status{Size: 20, Broken: true})
-		time.Sleep(16 * time.Minute)
+		time.Sleep(time.Minute)
+		check("the next spike", Status{Size: 20, Broken: true})
+		time.Sleep(15 * time.Minute)
 		check("after the spike", Status{Size: 20})
 	})
 }
